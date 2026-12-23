@@ -1,6 +1,6 @@
 {
   "name": "data-rca",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "license": "MIT",
   "description": "Investigate data issues step by step and write an evidence-based root cause analysis report.",
   "author": {

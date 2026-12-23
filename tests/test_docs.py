@@ -33,6 +33,8 @@ class DocsTest(unittest.TestCase):
         self.assertGreater(len(found), 15)
         for name, sql in found:
             with self.subTest(template=name):
+                if "FULL OUTER JOIN" in sql and sqlite3.sqlite_version_info < (3, 39):
+                    continue  # not supported by the SQLite that comes with some older Python versions
                 db.execute(sql).fetchall()
 
     def test_every_partitioned_read_is_filtered(self):

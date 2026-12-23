@@ -6,6 +6,7 @@ or posts something. It is a safety net, not a security boundary: it cannot see
 writes hidden inside stored functions, scripts or dynamically built SQL. Use a
 read-only database account.
 """
+import bisect
 import json
 import os
 import re
@@ -30,8 +31,6 @@ END = r"\s*(?:\Z|[;\"')])"
 SQL_WRITES = [
     ("INSERT", rf"\bINSERT\s+(?:INTO|OVERWRITE|IGNORE|OR\s+\w+\s+INTO)\b"
                rf"|\bINSERT\s+{NAME}\s*(?:\(|VALUES\b|SELECT\b|DEFAULT\b)"),
-    ("UPDATE", rf"\bUPDATE\s+(?:ONLY\s+|LOW_PRIORITY\s+|IGNORE\s+|OR\s+\w+\s+|TOP\s*\(\d+\)\s*)?{NAME}"
-               rf"(?:\s+(?:AS\s+)?\w+)?\s+(?:[^;]{{0,600}}?\bJOIN\b[^;]{{0,600}}?\b)?SET\s+(?:{NAME}|\([^)]{{1,300}}\))\s*[-+*/|]?="),
     ("DELETE", rf"\bDELETE\s+FROM\b|\bDELETE\s+{NAME}\s+(?:WHERE|FROM)\b|{START}DELETE\s+{NAME}{END}"),
     ("MERGE", rf"\bMERGE\s+INTO\b|\bMERGE\s+{NAME}\s[^;]{{0,300}}?\bUSING\b"),
     ("TRUNCATE", rf"\bTRUNCATE\s+TABLE\b|{START}TRUNCATE\s+{NAME}\s*(?:\Z|[;,\"']|CASCADE\b|RESTART\b)"),
@@ -39,7 +38,7 @@ SQL_WRITES = [
     ("ALTER", rf"\bALTER\s+{MODIFIER}{OBJECT}\b|\bRENAME\s+TABLE\b"),
     ("CREATE", rf"\bCREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?{MODIFIER}{OBJECT}\b"),
     ("REPLACE", r"\bREPLACE\s+INTO\b"),
-    ("SELECT INTO", rf"\bINTO\s+(?:OUTFILE|DUMPFILE)\b|\bSELECT\b[^;]{{1,600}}?\bINTO\s+{NAME}\s+FROM\b"),
+    ("SELECT INTO", r"\bINTO\s+(?:OUTFILE|DUMPFILE)\b"),
     ("GRANT or REVOKE", r"\b(?:GRANT|REVOKE)\s+(?:ALL|SELECT|INSERT|UPDATE|DELETE|USAGE|ROLE|OWNERSHIP|"
                         r"EXECUTE|CREATE|MODIFY|TRUNCATE|REFERENCES)\b[^;]{0,300}?\b(?:ON|TO|FROM)\b"),
     ("bulk load or export", rf"\bCOPY\s+INTO\b|\bCOPY\s+{NAME}\s*(?:\([^)]{{0,600}}\)\s*)?(?:FROM|TO)\b"
@@ -54,6 +53,12 @@ SQL_WRITES = [
                                         rf"|{START}EXEC(?:UTE)?\s+{NAME}"),
 ]
 SQL_WRITES = [(label, re.compile(rx, re.I | re.M)) for label, rx in SQL_WRITES]
+
+# These two are matched backwards, from SET and INTO, which stays fast on long text.
+INTO_TABLE = re.compile(rf"\bINTO\s+{NAME}\s+FROM\b", re.I)
+SET_CLAUSE = re.compile(rf"\bSET\s+(?:{NAME}|\([^)]{{1,300}}\))\s*[-+*/|]?=", re.I)
+UPDATE_TARGET = re.compile(rf"\bUPDATE\s+(?:ONLY\s+|LOW_PRIORITY\s+|IGNORE\s+|OR\s+\w+\s+|TOP\s*\(\d+\)\s*)?{NAME}"
+                           rf"(?:(?:\s+(?:AS\s+)?\w+)?\s*\Z|\s[^;]*\bJOIN\b)", re.I)
 
 # Text that a query searches for, such as query_text ILIKE '%insert into x%', is not a statement.
 LITERAL = r"r?'[^';\n]{0,500}'"
@@ -74,6 +79,26 @@ def strip_comments(text):
         position = end + 2
 
 
+def words_before(word, text, ends):
+    """For each end position, the text from the nearest few uses of a word, within the same statement."""
+    starts = [match.start() for match in re.finditer(rf"\b{word}\b", text, re.I)] if ends else []
+    for end in ends:
+        last = bisect.bisect_left(starts, end)
+        for start in starts[max(0, last - 3):last]:
+            if end - start <= 1200 and ";" not in text[start:end]:
+                yield text[start:end]
+
+
+def has_update(text):
+    ends = [match.start() for match in SET_CLAUSE.finditer(text)]
+    return any(UPDATE_TARGET.match(part) for part in words_before("UPDATE", text, ends))
+
+
+def has_select_into(text):
+    ends = [match.start() for match in INTO_TABLE.finditer(text)]
+    return any(True for _ in words_before("SELECT", text, ends))
+
+
 def find_sql_write(text):
     """Name the first statement that writes. Checks the text with and without comments.
 
@@ -87,6 +112,10 @@ def find_sql_write(text):
         for label, pattern in SQL_WRITES:
             if pattern.search(candidate):
                 return label
+        if has_update(candidate):
+            return "UPDATE"
+        if has_select_into(candidate):
+            return "SELECT INTO"
     return None
 
 

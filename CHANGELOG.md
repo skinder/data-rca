@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+### Fixed
+
+- The guard is faster on very long SQL
+- The tests run with older SQLite versions
+
 ## 0.4.1
 
 ### Added

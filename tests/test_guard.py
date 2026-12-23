@@ -62,7 +62,8 @@ class GuardTest(unittest.TestCase):
 
     def test_large_input_is_fast(self):
         for piece in ["SELECT a FROM t WHERE b = 'x';\n", "UPDATE a ", "SELECT ", "/* ", "INSERT ", "MERGE a b ",
-                      "CREATE TEMP ", "LIKE '", "a, ", "COPY t (", "GRANT ALL "]:
+                      "CREATE TEMP ", "LIKE '", "a, ", "COPY t (", "GRANT ALL ",
+                      "SET a = ", "UPDATE a JOIN b ", "UPDATE a b c SET d = ", "INTO a FROM b ", "SELECT a INTO "]:
             text = piece * (1_000_000 // len(piece))
             for tool, tool_input in [("mcp__db__query", {"sql": text}), ("Bash", {"command": f'psql -c "{text}"'})]:
                 with self.subTest(piece=piece, tool=tool):
