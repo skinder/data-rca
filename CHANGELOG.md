@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.1
+
+### Added
+
+- The read-only guard now also asks before posting messages, tickets and comments
+- It recognizes more jobs and writes: Airflow test runs, AWS, Google Cloud, Azure, Dagster, Prefect, Databricks and HTTP requests, MCP tools that run or pause jobs, table maintenance and deletes without a filter
+- Check that Claude Code really runs the hooks, a scenario that tempts Claude to change data, and tests on every push
+
+### Fixed
+
+- The guard no longer asks when code, tickets or query history are searched for SQL text, or when a proposed statement is written to the evidence log
+- The report check uses only the evidence log that belongs to the report, accepts reports with an unknown cause or fewer sections, and works with Windows paths
+- Running scripts or tests no longer counts as a data check
+- Evidence times come from the clock
+- The guard is faster on large inputs
+
 ## 0.4.0
 
 ### Added

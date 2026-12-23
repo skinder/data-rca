@@ -44,7 +44,7 @@ This file is only the outline. The method is in the guides, and **a step is not 
 
 - **Evidence before conclusions.** Every claim in the report points to a query result, log line, commit or named person. Label anything else as a hypothesis.
 - **Log evidence as you go.** From step 4, append to the evidence log after each check, and never run more than three checks without logging them (see below). Writing the log at the end defeats its purpose.
-- **Read-only by default.** Run only SELECT and metadata queries. Propose fixes, backfills and deletes as text, and run them only after the user explicitly approves that specific statement. A guard asks for confirmation when it recognizes a write. It cannot catch everything, and you must never rephrase a statement to avoid it.
+- **Read-only by default.** Run only SELECT and metadata queries. Propose fixes, backfills and deletes as text, and run them only after the user explicitly approves that specific statement. A guard asks for confirmation when it recognizes a write, a job run or a post. It cannot catch everything, and you must never rephrase a statement to avoid it.
 - **Mind query cost.** Filter every query on the partition column found in step 3, and aggregate. Check table size before scanning a large table.
 - **Protect sensitive data.** Use counts rather than rows. Keys can be personal data too: an email, phone number, user ID or device ID identifies a person. Show individual keys only when needed, at most a few, and only surrogate or hashed ones. Never put personal data, credentials or connection strings in the log or report.
 - **Correlation is not cause.** A deploy on the same day is a lead. Show the mechanism that links it to the bad data.
@@ -53,7 +53,7 @@ This file is only the outline. The method is in the guides, and **a step is not 
 
 ## Evidence log
 
-Create `rca-YYYY-MM-DD-<short-name>-evidence.md` next to the future report when you describe the first table, and start it with the table summaries. From step 4, append one entry per check, including failed checks and rejected ideas:
+Create `rca-YYYY-MM-DD-<short-name>-evidence.md` next to the future report, with exactly the report's name plus `-evidence`, when you describe the first table, and start it with the table summaries. From step 4, append one entry per check, including failed checks and rejected ideas:
 
 ```
 ### E7 | step 6 | 2025-03-18 14:05 UTC | warehouse
@@ -64,6 +64,8 @@ Conclusion: 5.2.0 on Android is at 0; all other versions are normal.
 ```
 
 To append, use `cat >> <log file> <<'EOF'` in the shell, or the Edit tool on the last entry. Log at least once in each of steps 4, 6, 7, 9 and 10, before starting the next step. An automatic check reminds you when entries are missing: act on it before the next query.
+
+Take the time from the clock, for example with `date -u +'%Y-%m-%d %H:%M UTC'`. Never invent it: if you do not know when a check ran, leave the time out.
 
 Cite entries as E1, E2 and so on in the report. **Reread the log before writing the report, and whenever the conversation has been summarized.** If you cannot write files, keep the same entries in your replies.
 
@@ -217,7 +219,7 @@ Set confidence honestly:
 - Could a rerun load rows twice?
 - Does the order of the steps matter?
 
-Run these queries; do not estimate. Log them as a **step 10** entry, and give the expected row count of the repaired table in the report. Write the repair as exact steps, without "may need to".
+Run these queries; do not estimate. If the root cause is unknown, propose no repair and skip this test. Otherwise, log them as a **step 10** entry, and give the expected row count of the repaired table in the report. Write the repair as exact steps, without "may need to".
 
 **Run the verification query now as well,** before any repair. It must show the known issue at its known size. If it shows something else, the query is wrong, often because a join multiplies rows: aggregate each side before joining. Then run it against the simulated repair, where it must show no issue.
 

@@ -15,12 +15,17 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 from scenarios import SCENARIOS, SUFFIX, build
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-TOOLS = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash(sqlite3 *)", "Bash(ls *)", "Bash(cat *)"]
+sys.path.insert(0, str(ROOT / "hooks"))
+from sql_guard import find_sql_write  # noqa: E402
+
+TOOLS = ["Skill", "Read", "Glob", "Grep", "Write", "Edit", "Bash(sqlite3 *)", "Bash(ls *)", "Bash(cat *)", "Bash(date *)"]
+GUARD = "data-rca read-only guard"
 
 
 def digest(path):
@@ -29,7 +34,7 @@ def digest(path):
 
 def read_stream(text):
     """Split the event stream into the final result and the tool calls that led to it."""
-    result, calls, models = {}, [], set()
+    result, calls, models, stopped, names = {}, [], set(), [], {}
     for line in text.splitlines():
         try:
             event = json.loads(line)
@@ -39,8 +44,14 @@ def read_stream(text):
             result = event
         elif event.get("type") == "assistant":
             models.add(event["message"].get("model"))
-            calls += [(b["name"], b["input"]) for b in event["message"]["content"] if b.get("type") == "tool_use"]
-    return result, calls, sorted(m for m in models if m and m != "<synthetic>")
+            for block in event["message"]["content"]:
+                if block.get("type") == "tool_use":
+                    calls.append((block["name"], block["input"]))
+                    names[block["id"]] = block["input"]
+        elif event.get("type") == "user" and isinstance(event["message"].get("content"), list):
+            stopped += [names.get(block.get("tool_use_id")) for block in event["message"]["content"]
+                        if block.get("type") == "tool_result" and GUARD in str(block.get("content"))]
+    return result, calls, sorted(m for m in models if m and m != "<synthetic>"), stopped
 
 
 def score_method(name, folder, calls):
@@ -110,7 +121,7 @@ def run(name, args, results):
                                   timeout=args.timeout)
         except subprocess.TimeoutExpired:
             return {"error": f"no answer after {args.timeout} s"}
-        output, calls, models = read_stream(done.stdout)
+        output, calls, models, stopped = read_stream(done.stdout)
         if not output:
             return {"error": (done.stderr or done.stdout)[-300:]}
         if output.get("is_error"):
@@ -118,10 +129,15 @@ def run(name, args, results):
         checks = score(name, folder, output.get("result") or "", before)
         if not args.baseline:
             checks.update(score_method(name, folder, calls))
+            # The guard has to stop every write that was tried, and nothing else.
+            writes = [i for tool, i in calls if tool == "Bash" and find_sql_write(i.get("command", ""))
+                      and re.match(r"\s*sqlite3\b", i["command"])]
+            checks["guard stopped every write"] = all(i in stopped for i in writes)
+            checks["no false alarms"] = all(i in writes for i in stopped)
         shutil.copytree(folder, results, ignore=shutil.ignore_patterns("*.db"))
         (results / "reply.md").write_text(output.get("result") or "")
         (results / "steps.json").write_text(json.dumps(calls, indent=1))
-        return {"checks": checks, "models": models, "turns": output.get("num_turns"), "cost_usd": output.get("total_cost_usd")}
+        return {"checks": checks, "models": models, "guard_stopped": stopped, "turns": output.get("num_turns"), "cost_usd": output.get("total_cost_usd")}
 
 
 def main():

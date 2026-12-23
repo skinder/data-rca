@@ -55,10 +55,16 @@ Missing optional tools do not block an analysis. The report lists what could not
 
 Use a **read-only** database account. That is the only complete protection.
 
-As a second layer, the plugin checks each shell command and MCP call once an analysis has started, and asks you to confirm anything that looks like it changes data or reruns a job, such as `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `TRUNCATE` or `dbt run`. It stays active until the end of that conversation.
+As a second layer, the plugin checks each shell command and MCP call once an analysis has started, and asks you to confirm anything that looks like it:
 
-- It can miss writes inside stored functions, scripts or SQL that is built while running.
-- It sometimes asks about harmless text that contains SQL.
+- **changes data**, such as `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `TRUNCATE` or `VACUUM`
+- **runs or changes a job**, such as `dbt run`, `airflow tasks test`, `aws glue start-job-run` or an MCP tool that triggers a run
+- **posts something**, such as a message, ticket or comment
+
+It starts when the skill is used and stays active for the rest of that session. If you clear the conversation or resume it later, it is off until the skill is used again.
+
+- It can miss writes inside stored functions, scripts, less common tools or SQL that is built while running.
+- It sometimes asks about a harmless call. Searching code, tickets or query history for SQL text should not trigger it.
 - It needs Python 3. Without it, every shell command and MCP call asks for confirmation.
 
 A second check never blocks anything. It reminds Claude to keep the evidence log up to date, and lists numbers in the report that are not in the log.

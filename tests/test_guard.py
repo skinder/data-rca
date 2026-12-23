@@ -3,97 +3,72 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
-GUARD = os.path.join(os.path.dirname(__file__), "..", "hooks", "sql_guard.py")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "hooks")]
+import guard_cases as cases  # noqa: E402
+import sql_guard  # noqa: E402
+
+GUARD = os.path.join(HERE, "..", "hooks", "sql_guard.py")
 
 
-def decision(tool, tool_input, cwd=None):
-    event = {"tool_name": tool, "tool_input": tool_input, "cwd": cwd}
-    out = subprocess.run([sys.executable, GUARD], input=json.dumps(event), capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] if out.stdout.strip() else None
-
-
-SQL_WRITES = [
-    "INSERT INTO t VALUES (1)", "insert overwrite table t select 1", "INSERT ds.t (a) VALUES (1)",
-    "UPDATE t SET a = 1", "UPDATE t AS x\nSET a = 1 WHERE b = 2", "DELETE FROM t", "DELETE ds.t WHERE true",
-    "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE", "MERGE ds.t x USING s ON 1=1",
-    "DROP TABLE t", "drop materialized view v", "TRUNCATE TABLE t", "TRUNCATE t", "ALTER TABLE t ADD c INT",
-    "CREATE OR REPLACE TABLE t AS SELECT 1", "CREATE TEMP TABLE t (a INT)", "SELECT * INTO t2 FROM t",
-    "GRANT SELECT ON t TO u", "COPY INTO t FROM @s", "COPY t FROM '/tmp/x'", "CALL cleanup()", "EXEC sp_x 1",
-    "EXECUTE IMMEDIATE 'x'", "SELECT 1; DELETE FROM t", "WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d",
-    "EXPLAIN ANALYZE DELETE FROM t", "DELETE /* x */ FROM t", "SELECT '--', 1; DELETE FROM t",
-    "DELETE\\nFROM t", "DELETE -- x\nFROM t",
-]
-SQL_READS = [
-    "SELECT * FROM t WHERE event_date = '2025-01-01'", "SELECT updated_at, deleted, is_insert FROM t",
-    "SELECT REPLACE(a, 'x', 'y'), TRUNCATE(b, 2), INSERT(c, 1, 2, 'z') FROM t", "SHOW CREATE TABLE t",
-    "DESCRIBE TABLE t", "SHOW TABLES LIKE 'x'", "EXPLAIN SELECT 1", "WITH a AS (SELECT 1 AS x) SELECT x FROM a",
-    "SELECT create_time, table_name FROM information_schema.tables", "SELECT COUNT(*) FROM t WHERE op = 'DELETE'",
-    "SELECT date_trunc('day', ts) FROM t",
-]
+def label(tool, tool_input, cwd=None):
+    return sql_guard.check({"tool_name": tool, "tool_input": tool_input, "cwd": cwd})
 
 
 class GuardTest(unittest.TestCase):
-    def test_sql_through_any_mcp_tool(self):
-        for sql in SQL_WRITES:
-            with self.subTest(sql=sql):
-                self.assertEqual(decision("mcp__some_db__run", {"statement": sql}), "ask")
-                self.assertEqual(decision("mcp__x__q", {"opts": {"batch": [sql]}}), "ask")
-        for sql in SQL_READS:
-            with self.subTest(sql=sql):
-                self.assertIsNone(decision("mcp__some_db__run", {"statement": sql}))
-
-    def test_searches_in_plain_words_pass(self):
-        for text in ["drop in revenue", "update on revenue dashboard", "missing data after merge", "delete events",
-                     "call with finance team", "grant access to dashboard", "how to update the data set"]:
-            with self.subTest(text=text):
-                self.assertIsNone(decision("mcp__slack__search", {"query": text}))
-
-    def test_tool_names(self):
-        self.assertEqual(decision("mcp__db__delete_rows", {"table": "t"}), "ask")
-        self.assertEqual(decision("mcp__airflow__trigger_dag_run", {"dag_id": "x"}), "ask")
-        self.assertEqual(decision("mcp__db__dropTable", {"name": "t"}), "ask")
-        for name in ["mcp__db__list_tables", "mcp__airflow__get_dag_runs", "mcp__db__describe_table"]:
-            self.assertIsNone(decision(name, {"table": "t"}))
+    def each(self, items, call, asks):
+        for item in items:
+            with self.subTest(call=item):
+                (self.assertIsNotNone if asks else self.assertIsNone)(call(item))
 
     def test_shell(self):
-        for command in ['sqlite3 x.db "DELETE FROM t"', "psql -c 'update t set a=1'", "bq rm -f ds.t",
-                        "bq query --destination_table=ds.t 'select 1'", "dbt run -s model", "dropdb x",
-                        "airflow dags trigger load", "gh run rerun 12", "psql <<'E'\ndrop table t;\nE",
-                        "python3 -c \"c.execute('TRUNCATE TABLE t')\""]:
-            with self.subTest(command=command):
-                self.assertEqual(decision("Bash", {"command": command}), "ask")
-        for command in ['sqlite3 x.db "SELECT * FROM t"', 'git grep -n "INSERT INTO fct"', "grep -r 'DROP TABLE' models",
-                        "git log --oneline -- update.sql", "bq show ds.t", "dbt source freshness", "gh run list",
-                        "airflow dags list-runs -d x", "cat build.sql", "ls"]:
-            with self.subTest(command=command):
-                self.assertIsNone(decision("Bash", {"command": command}))
+        self.each(cases.ASK_SHELL, lambda c: label("Bash", {"command": c}), True)
+        self.each(cases.PASS_SHELL, lambda c: label("Bash", {"command": c}), False)
 
-    def test_notes_in_markdown_pass(self):
-        note = "cat >> rca-x-evidence.md <<'EOF'\n```sql\nDELETE FROM t;\n```\nran sqlite3\nEOF"
-        self.assertIsNone(decision("Bash", {"command": note}))
-        self.assertIsNone(decision("Bash", {"command": note.replace(">> rca-x-evidence.md <<'EOF'", "<<'EOF' >> a.md")}))
-        for command in [note + "\nsqlite3 x.db 'DROP TABLE t'", note.replace("'EOF'", "EOF"),
-                        "sqlite3 x.db <<'EOF'\nDELETE FROM t;\nEOF",
-                        "cat <<'EOF' | sqlite3 x.db\nDELETE FROM t;\nEOF"]:
-            with self.subTest(command=command):
-                self.assertEqual(decision("Bash", {"command": command}), "ask")
+    def test_sql(self):
+        for call in (lambda s: label("mcp__some_db__run_query", {"statement": s}),
+                     lambda s: label("mcp__x__query", {"opts": {"batch": [s]}})):
+            self.each(cases.ASK_SQL, call, True)
+            self.each(cases.PASS_SQL, call, False)
+
+    def test_tools(self):
+        self.each(cases.ASK_TOOLS, lambda c: label(*c), True)
+        self.each(cases.PASS_TOOLS, lambda c: label(*c), False)
 
     def test_sql_files(self):
         with tempfile.TemporaryDirectory() as folder:
             for name, sql in [("w.sql", "DELETE FROM t;"), ("r.sql", "SELECT 1;")]:
                 with open(os.path.join(folder, name), "w") as handle:
                     handle.write(sql)
-            for command in ["psql -f w.sql", "sqlite3 x.db < w.sql", "cat w.sql | mysql", "psql -f missing.sql"]:
-                with self.subTest(command=command):
-                    self.assertEqual(decision("Bash", {"command": command}, folder), "ask")
-            self.assertIsNone(decision("Bash", {"command": "psql -f r.sql"}, folder))
+            asks = ["psql -f w.sql", "sqlite3 x.db < w.sql", "cat w.sql | mysql", "psql -f missing.sql",
+                    "sqlite3 x.db '.read w.sql'", "psql --file=w.sql"]
+            self.each(asks, lambda c: label("Bash", {"command": c}, folder), True)
+            self.each(["psql -f r.sql", "cat w.sql"], lambda c: label("Bash", {"command": c}, folder), False)
 
-    def test_other_tools_and_bad_input(self):
-        self.assertIsNone(decision("Write", {"content": "DELETE FROM t"}))
-        out = subprocess.run([sys.executable, GUARD], input="not json", capture_output=True, text=True)
-        self.assertIn('"ask"', out.stdout)
+    def test_other_tools(self):
+        self.assertIsNone(label("Write", {"content": "DELETE FROM t"}))
+
+    def test_script_output(self):
+        def run(text):
+            return subprocess.run([sys.executable, GUARD], input=text, capture_output=True, text=True).stdout
+        event = {"tool_name": "Bash", "tool_input": {"command": "dbt run"}}
+        self.assertEqual(json.loads(run(json.dumps(event)))["hookSpecificOutput"]["permissionDecision"], "ask")
+        event["tool_input"]["command"] = "ls"
+        self.assertEqual(run(json.dumps(event)), "")
+        self.assertIn('"ask"', run("not json"))
+
+    def test_large_input_is_fast(self):
+        for piece in ["SELECT a FROM t WHERE b = 'x';\n", "UPDATE a ", "SELECT ", "/* ", "INSERT ", "MERGE a b ",
+                      "CREATE TEMP ", "LIKE '", "a, ", "COPY t (", "GRANT ALL "]:
+            text = piece * (1_000_000 // len(piece))
+            for tool, tool_input in [("mcp__db__query", {"sql": text}), ("Bash", {"command": f'psql -c "{text}"'})]:
+                with self.subTest(piece=piece, tool=tool):
+                    start = time.perf_counter()
+                    label(tool, tool_input)
+                    self.assertLess(time.perf_counter() - start, 3)
 
 
 if __name__ == "__main__":
