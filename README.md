@@ -72,3 +72,7 @@ At the start, Claude reports which sources it can reach and what it cannot check
 | `skills/data-rca/references/sql-checks.md` | SQL checks |
 
 After a change, increase `version` in `.claude-plugin/plugin.json` so that users receive the update.
+
+## License
+
+[MIT](LICENSE)
