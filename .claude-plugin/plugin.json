@@ -1,0 +1,7 @@
+{
+  "name": "data-rca",
+  "version": "0.3.0",
+  "description": "Investigate data issues step by step and write an evidence-based root cause analysis report.",
+  "author": { "name": "skinder" },
+  "keywords": ["data-quality", "root-cause-analysis", "sql", "data-engineering", "incident"]
+}

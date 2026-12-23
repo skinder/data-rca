@@ -1,0 +1,12 @@
+{
+  "name": "skinder-plugins",
+  "description": "Claude Code plugins for data work.",
+  "owner": { "name": "skinder" },
+  "plugins": [
+    {
+      "name": "data-rca",
+      "source": "./",
+      "description": "Investigate data issues step by step and write an evidence-based root cause analysis report."
+    }
+  ]
+}
