@@ -6,11 +6,19 @@ How each analysis works:
 
 1. Checks which data sources it can reach.
 2. Describes every table before querying it: partitions, size, comments and field descriptions.
-3. Confirms that the issue is real.
+3. Confirms that the issue is real. If it is a false alarm, it writes a short note explaining why, and stops.
 4. Searches Jira, GitHub, Slack, Teams or similar tools, where connected, for reports of the same or earlier issues.
-5. Narrows it down: when it started, suddenly or gradually, and in which region, device type, app version or other segment.
-6. Reads the ETL code to find the source tables, checks whether the issue was inherited or introduced in that ETL, and reviews recent commits.
-7. Writes a report with the root cause, evidence and actions.
+5. Narrows it down, depending on the type of issue:
+   - **Changed over time:** compares with normal weeks by region, device type, app version and other segments
+   - **Two systems disagree:** compares both sides by day, segment and key, and explains the gap step by step
+   - **Stale or missing data:** finds the first table that stopped, then reads its job runs and logs
+   - **Faulty records:** finds what duplicates, nulls or invalid values have in common
+6. Checks the dashboard's own logic, reads the ETL code to find the source tables, checks whether the issue was inherited or introduced in that ETL, and reviews recent commits.
+7. Writes a report with the root cause, evidence and proposed actions.
+
+Review the proposed repair and its verification query before running them. In testing, these were the parts most likely to contain a mistake, even when the root cause was right.
+
+Every check is saved to an evidence log as it happens, and the report refers to it. See an [example report](examples/rca-2025-03-24-android-revenue.md) and its [evidence log](examples/rca-2025-03-24-android-revenue-evidence.md).
 
 ## Install
 
@@ -43,7 +51,17 @@ claude mcp list
 
 Missing optional tools do not block an analysis. The report lists what could not be checked. Claude can only search channels and projects that your own connection can see, and is told not to post without approval.
 
-Use a **read-only** database account. The skill tells Claude to run only read queries and ask before changing data, but that is guidance, not a technical control.
+## Read-only guard
+
+Use a **read-only** database account. That is the only complete protection.
+
+As a second layer, the plugin checks each shell command and MCP call once an analysis has started, and asks you to confirm anything that looks like it changes data or reruns a job, such as `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `TRUNCATE` or `dbt run`. It stays active until the end of that conversation.
+
+- It can miss writes inside stored functions, scripts or SQL that is built while running.
+- It sometimes asks about harmless text that contains SQL.
+- It needs Python 3. Without it, every shell command and MCP call asks for confirmation.
+
+A second check never blocks anything. It reminds Claude to keep the evidence log up to date, and lists numbers in the report that are not in the log.
 
 ## Use
 
@@ -65,13 +83,24 @@ At the start, Claude reports which sources it can reach and what it cannot check
 |---|---|
 | `skills/data-rca/SKILL.md` | Investigation steps and rules |
 | `skills/data-rca/assets/rca-template.md` | Report template |
+| `skills/data-rca/assets/false-alarm-note.md` | Note for false alarms |
 | `skills/data-rca/references/table-description.md` | What to collect about each table, by platform |
 | `skills/data-rca/references/known-issues.md` | Searching tickets and messages for similar issues |
 | `skills/data-rca/references/etl-trace.md` | Source tables, inherited or introduced, and commit checks |
-| `skills/data-rca/references/drill-down.md` | Method for narrowing to a segment and date |
+| `skills/data-rca/references/drill-down.md` | Changed over time: narrowing to a segment and date |
+| `skills/data-rca/references/reconcile.md` | Two systems disagree: explaining the gap |
+| `skills/data-rca/references/job-runs.md` | Stale or missing data: job runs and logs |
 | `skills/data-rca/references/sql-checks.md` | SQL checks |
+| `hooks/sql_guard.py` | Read-only guard |
+| `hooks/rca_checks.py` | Evidence log reminder and report check |
 
-After a change, increase `version` in `.claude-plugin/plugin.json` so that users receive the update.
+The [test scenarios](evals/README.md) show whether a change made the results better or worse. Start with the quick checks, which use no Claude usage:
+
+```bash
+python3 -m unittest discover tests
+```
+
+After a change, add it to [CHANGELOG.md](CHANGELOG.md) and increase `version` in `.claude-plugin/plugin.json` so that users receive the update.
 
 ## License
 

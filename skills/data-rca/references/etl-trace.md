@@ -2,6 +2,20 @@
 
 Goal: name the exact step that introduced the issue, or show that it was inherited from a source table.
 
+## First: the report layer
+
+If the issue was seen in a dashboard or report, compare its number with a direct query on the table it reads, using the same filters. If the table is right and the report is wrong, the fault is here and the ETL is not involved. Check:
+
+- **Filters:** default, hidden, relative-date and per-user filters, and filters on a whole page or a single chart
+- **Calculated fields:** formulas, averages of averages, null handling, distinct counts added across groups
+- **Joins or blends** inside the tool, which can multiply or drop rows
+- **Data freshness:** extract or import schedule, cache, last refresh error
+- **Connection:** the right table, environment and custom SQL
+- **Access rules:** row-level security, so two people see different totals
+- **Display:** time zone, currency, rounding, top-N limits, partial periods
+
+Export or read the SQL the tool generates when possible, instead of guessing from the chart. Check the version history for recent edits.
+
 ## 1. Find the code that builds the table
 
 Search the repository for the table name, then keep the files that **write** to it:

@@ -82,9 +82,45 @@ WHERE a.attrelid = 'my_schema.my_table'::regclass AND a.attnum > 0 AND NOT a.att
 ORDER BY a.attnum;
 ```
 
-**Redshift:** `SVV_TABLE_INFO` for size, sort key and distribution. External tables: `SVV_EXTERNAL_PARTITIONS`.
+**Redshift**
 
-**MySQL:** `SHOW CREATE TABLE my_table` and `SHOW FULL COLUMNS FROM my_table`.
+```sql
+SELECT "schema", "table", diststyle, sortkey1, size AS size_mb, tbl_rows, stats_off
+FROM svv_table_info
+WHERE "schema" = 'my_schema' AND "table" = 'my_table';
+
+SELECT CASE WHEN d.objsubid = 0 THEN '(table)' ELSE a.attname END AS object_name, d.description
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_description d ON d.objoid = c.oid
+LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.objsubid
+WHERE n.nspname = 'my_schema' AND c.relname = 'my_table';
+
+SELECT schemaname, tablename, "values", location
+FROM svv_external_partitions
+WHERE schemaname = 'my_external_schema' AND tablename = 'my_table';
+```
+
+Local Redshift tables have no partitions: filter on the sort key. Only external (Spectrum) tables are partitioned. `svv_table_info` does not list empty tables.
+
+**MySQL**
+
+```sql
+SELECT table_comment, table_rows, data_length
+FROM information_schema.tables
+WHERE table_schema = 'my_db' AND table_name = 'my_table';
+
+SELECT column_name, column_type, column_key, column_comment
+FROM information_schema.columns
+WHERE table_schema = 'my_db' AND table_name = 'my_table'
+ORDER BY ordinal_position;
+
+SELECT partition_name, partition_method, partition_expression, partition_description, table_rows
+FROM information_schema.partitions
+WHERE table_schema = 'my_db' AND table_name = 'my_table';
+```
+
+Row counts are estimates for InnoDB. An unpartitioned table returns one row with a null `partition_name`; then filter on an index, shown by `SHOW INDEX FROM my_table`.
 
 **SQL Server:** `sys.columns` and `sys.indexes` for structure, `sys.extended_properties` (usually `MS_Description`) for descriptions, `sys.partitions` for partitions.
 

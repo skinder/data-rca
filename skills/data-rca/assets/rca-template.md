@@ -3,18 +3,22 @@
 | | |
 |---|---|
 | **Status** | Investigating / Root cause found / Fixed / Closed |
+| **Issue type** | Changed over time / Two systems disagree / Stale or missing data / Faulty records |
 | **Severity** | High / Medium / Low |
 | **Confidence in root cause** | Confirmed / Probable / Unknown |
 | **Author** | |
 | **Report date** | YYYY-MM-DD |
 | **Affected data** | Tables, columns, reports |
-| **Source segment** | For example: Android, app version 5.2.0. Or: global |
-| **Origin** | Introduced in <ETL step> / Inherited from <source table> / Source change not handled by <ETL step> |
-| **Repeat issue** | No / Yes: <link to earlier issue> |
+| **Affected records** | For example: Android, app version 5.2.0. Or: the 12 March load. Or: global |
+| **Origin** | Introduced in <ETL step, job run or report> / Inherited from <source table> / Source change not handled by <ETL step> |
+| **Repeat issue** | Not checked: <no tracker or messenger connected> / None found in <places searched> / Yes: <link to earlier issue> |
 | **Onset** | Sudden / Gradual / Spike / Recurring |
+| **Evidence log** | <file name> |
 | **Affected period** | YYYY-MM-DD to YYYY-MM-DD, or ongoing |
 
 > Severity guide. **High:** wrong external, financial or regulatory figures, or a wrong decision already made. **Medium:** wrong internal reporting. **Low:** limited effect, or caught before use.
+
+> Cite evidence log entries as E1, E2 and so on next to each number or claim.
 
 ## 1. Summary
 
@@ -33,9 +37,13 @@
 - **Downstream tables and reports:** <list>
 - **Business effect:** <decisions, customers, money>
 
-## 4. Drill-down
+## 4. Narrowing down
 
-**Baseline:** <dates>  **Bad period:** <dates>  **Metric:** <definition>
+Keep the part that fits the issue type and remove the others. Combine them if more than one was used.
+
+### Changed over time, or faulty records
+
+**Baseline:** <dates>  **Normal range:** <lowest to highest of earlier weeks>  **Bad period:** <dates>  **Metric:** <definition>
 
 **Path:** <All (-18%) → Android (-41%) → app version 5.2.0 (-97%)>
 
@@ -46,6 +54,29 @@
 - **Onset:** <sudden or gradual, first bad date and hour, inside the segment>
 - **Without the segment:** <metric returns to baseline, or remaining difference>
 
+### Two systems disagree
+
+| | Side A: <name> | Side B: <name> |
+|---|---|---|
+| Definition, filters and date used | | |
+| Time zone, currency and data as of | | |
+
+| Bridge | Amount | Error or definition difference | Evidence |
+|---|---|---|---|
+| Side A | | | |
+| <cause> | | | |
+| Unexplained | | | |
+| Side B | | | |
+
+### Stale or missing data
+
+- **First stale layer:** <table, and newest data in each layer>
+
+| Job run | Scheduled | State and attempts | Rows written | Note |
+|---|---|---|---|---|
+| Last good run | | | | |
+| First bad run | | | | |
+
 ## 5. Timeline
 
 State the time zone used: <time zone>
@@ -55,8 +86,8 @@ State the time zone used: <time zone>
 | | Last known correct data | |
 | | Issue introduced | |
 | | Issue detected | |
-| | Issue contained | |
-| | Issue fixed | |
+| | Issue contained (only if done) | |
+| | Issue fixed (only if done) | |
 
 ## 6. Similar issues
 
@@ -82,9 +113,9 @@ State the time zone used: <time zone>
 
 ## 8. Hypotheses tested
 
-| # | Hypothesis | Check | Result | Verdict |
-|---|---|---|---|---|
-| 1 | | | | Confirmed / Rejected / Open |
+| # | Hypothesis | Check | Result | Evidence | Verdict |
+|---|---|---|---|---|---|
+| 1 | | | | E | Confirmed / Rejected / Open |
 
 ## 9. Root cause
 
@@ -96,16 +127,21 @@ State the time zone used: <time zone>
 
 ## 10. Resolution
 
-- **Containment:** <what was done to stop further damage>
-- **Fix:** <change and link>
-- **Data repair:** <backfill range, rerun order and rollback>
-- **Verification:** <query, expected result and actual result>
+Everything here is a proposal unless it is marked Done. Use Done only with a date and evidence.
+
+| Step | Description | Status |
+|---|---|---|
+| **Contain** | <how to stop further damage> | Proposed / Approved / Done on YYYY-MM-DD |
+| **Fix** | <change to the cause> | Proposed |
+| **Repair data** | <exact steps in order, backfill range and rollback> | Proposed |
+| **Repair test** | <result of the SELECT statements: rows removed, changed and loaded, the expected row count of the table, and valid source records still missing, which should be 0 (E...)> | Tested on paper |
+| **Verify** | <query, its result now, and the expected result after the repair (E...)> | Proposed |
 
 ## 11. Actions
 
 | Action | Type | Owner | Due | Status |
 |---|---|---|---|---|
-| | Fix / Repair / Prevent / Detect | TBD | TBD | Open |
+| | Fix / Repair / Prevent / Detect | TBD | TBD | Proposed / Approved / Done |
 
 ## 12. Open questions
 
@@ -121,4 +157,4 @@ State the time zone used: <time zone>
 
 ## Appendix B: evidence
 
-<Queries with their results and run time, log excerpts and commit links. Remove personal data and credentials.>
+See the evidence log: <file name>. If the report will be shared without it, copy in the cited entries. Remove personal data and credentials.

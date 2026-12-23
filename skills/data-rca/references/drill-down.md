@@ -1,5 +1,7 @@
 # Drill down to the source segment
 
+Use when a metric **changed over time**, or when you can identify the faulty rows. If two systems disagree, use [reconcile.md](reconcile.md). If data stopped arriving, use [job-runs.md](job-runs.md).
+
 Goal: the smallest segment that explains the issue, for example "Android, app version 5.2.0, from 10 March" rather than "revenue is down".
 
 The SQL is mostly standard. `event_date` stands for the partition column. Replace the dates, names and metric.
@@ -7,6 +9,33 @@ The SQL is mostly standard. `event_date` stands for the partition column. Replac
 ## 1. Choose the baseline
 
 Compare the bad period with a period known to be good, of equal length and with the same weekdays. Avoid holidays, launches and incidents. If periods differ in length, compare daily averages. Leave out the current, incomplete day.
+
+**One earlier week is not enough to call something abnormal.** Check the normal range over at least four earlier weeks:
+
+```sql
+WITH daily AS (
+  SELECT event_date, SUM(amount) AS metric
+  FROM target_table
+  WHERE event_date BETWEEN '2025-02-03' AND '2025-03-16'
+  GROUP BY event_date
+), compared AS (
+  SELECT event_date, metric,
+         LAG(metric, 7)  OVER (ORDER BY event_date) AS week_1,
+         LAG(metric, 14) OVER (ORDER BY event_date) AS week_2,
+         LAG(metric, 21) OVER (ORDER BY event_date) AS week_3,
+         LAG(metric, 28) OVER (ORDER BY event_date) AS week_4
+  FROM daily
+)
+SELECT event_date, metric, week_1, week_2, week_3, week_4,
+       100.0 * metric / NULLIF((week_1 + week_2 + week_3 + week_4) / 4.0, 0) - 100 AS pct_vs_average
+FROM compared
+WHERE event_date >= '2025-03-03'
+ORDER BY event_date;
+```
+
+This needs a row for every date; join to a calendar table if days are missing. Treat a day as abnormal when it is clearly outside the span of the earlier weeks, allowing for any growth trend. If it is inside, this may be normal variation: return to step 4 of the skill. Leave known bad weeks out of the range.
+
+Apply the same test to a suspect segment. Small segments vary more, so a 30% change can be normal for them.
 
 ## 2. When did it start?
 
@@ -18,7 +47,7 @@ GROUP BY event_date
 ORDER BY event_date;
 ```
 
-Compare each day with the same weekday one week earlier, and classify the onset:
+Compare each day with its normal range from section 1, and classify the onset:
 
 | Pattern | Typical causes | Look for |
 |---|---|---|
@@ -39,18 +68,18 @@ Test **every** relevant dimension found when describing the tables, not only the
 - **Device:** device type, OS, OS version, model, browser
 - **App:** app version, build, SDK version, release channel
 - **Business:** product, channel, customer type, currency, payment method
-- **Technical:** source system, load batch, pipeline version, partition, event type
+- **Technical:** source system, load batch, job run, pipeline version, partition, event type
 
 Run once per dimension. Combine several in one query with `GROUPING SETS` where supported, to scan the table once.
 
 ```sql
 WITH seg AS (
-  SELECT COALESCE(CAST(region AS VARCHAR(100)), '(null)') AS segment,
+  SELECT COALESCE(region, '(null)') AS segment,
          SUM(CASE WHEN event_date BETWEEN '2025-03-03' AND '2025-03-09' THEN amount ELSE 0 END) AS baseline,
          SUM(CASE WHEN event_date BETWEEN '2025-03-10' AND '2025-03-16' THEN amount ELSE 0 END) AS bad_period
   FROM target_table
   WHERE event_date BETWEEN '2025-03-03' AND '2025-03-16'
-  GROUP BY COALESCE(CAST(region AS VARCHAR(100)), '(null)')
+  GROUP BY COALESCE(region, '(null)')
 )
 SELECT segment, baseline, bad_period,
        bad_period - baseline AS change,
@@ -59,6 +88,8 @@ SELECT segment, baseline, bad_period,
 FROM seg
 ORDER BY ABS(bad_period - baseline) DESC;
 ```
+
+For a dimension that is not text, cast it first: `STRING` in BigQuery, Databricks and Spark, `CHAR` in MySQL, `VARCHAR` in most others.
 
 Read both percentages together:
 
@@ -94,7 +125,7 @@ ORDER BY region, period;
 
 ## 5. Go deeper
 
-Take the strongest segment, filter to it and repeat step 3 over the remaining dimensions. Record the path:
+Take the strongest segment, filter to it and repeat section 3 over the remaining dimensions. Record the path:
 
 `All (-18%) → Android (-41%) → app version 5.2.0 (-97%) → uniform across regions: stop`
 
@@ -137,5 +168,28 @@ ORDER BY part, event_date;
 If the row count itself is the problem, `metric_per_row` cannot show it. Normalize by something the fault does not affect, such as active users or sessions, ideally from another source.
 
 If the rest still shows the issue on the right measure, there is a second cause or the segment is wrong. Continue drilling and state how much is explained so far.
+
+## Identifiable faulty rows
+
+When a rule marks a row as faulty (duplicate key, null, invalid value), no time baseline is needed. Compare the **share of faulty rows** in each segment, and repeat for every dimension, starting with load batch, load time and source:
+
+```sql
+SELECT load_batch,
+       COUNT(*) AS row_count,
+       SUM(CASE WHEN amount IS NULL THEN 1 ELSE 0 END) AS faulty_rows,
+       100.0 * SUM(CASE WHEN amount IS NULL THEN 1 ELSE 0 END) / COUNT(*) AS faulty_pct
+FROM target_table
+WHERE event_date BETWEEN '2025-03-03' AND '2025-03-16'
+GROUP BY load_batch
+ORDER BY faulty_pct DESC;
+```
+
+Replace the condition with your rule. For duplicates, mark every copy after the first using `ROW_NUMBER()` in a subquery that covers the wider window described in check 3 of [sql-checks.md](sql-checks.md).
+
+Look for a segment near 100% with the others near 0%. Then go deeper as in section 5.
+
+**Proof:** the rule finds no faulty rows outside the segment, and the first faulty row matches the suspected change or run.
+
+## After the segment is found
 
 The segment says **where** the problem is, not **why**. Continue with the upstream trace, limited to this segment.
