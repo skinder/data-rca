@@ -81,7 +81,17 @@ class ChecksTest(unittest.TestCase):
         self.assertTrue(rca_checks.REPORT.search(r"C:\work\rca-x.md"))
         self.assertTrue(rca_checks.EVIDENCE.search(r"C:\work\rca-x-evidence.md"))
         self.assertFalse(rca_checks.EVIDENCE.search(r"C:\evidence\rca-x.md"))
-        self.assertEqual(set(rca_checks.numbers("6 350 rows, 6\u202f351, 6,352").values()), {"6350", "6351", "6352"})
+        found = rca_checks.numbers("6 350 rows, 6\u202f351, 6,352")
+        self.assertEqual({value for value, _ in found.values()}, {6350, 6351, 6352})
+
+    def test_rounded_numbers(self):
+        (self.folder / "rca-x-evidence.md").write_text("### E1 | step 10 | x\n142,000 EUR, 117,612 EUR, 1,254,300 rows")
+        report = self.folder / "rca-x.md"
+        report.write_text(GOOD + "142k EUR against 118K EUR, 1.25M rows, 1.25 million, 117.6k")
+        self.assertEqual(self.call("Write", file_path=str(report)), "")
+        report.write_text(GOOD + "143k EUR and 1.24M rows")
+        note = self.call("Write", file_path=str(report))
+        self.assertIn("143k, 1.24M.", note)
 
     def test_example_report_passes(self):
         path = ROOT / "examples" / "rca-2025-03-24-android-revenue.md"

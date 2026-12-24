@@ -58,21 +58,31 @@ def log_reminder(session, wrote_log, checked):
     return None
 
 
+SCALE = {"k": 1e3, "thousand": 1e3, "M": 1e6, "million": 1e6, "bn": 1e9, "B": 1e9, "billion": 1e9}
+NUMBER = re.compile(r"(?<![\w.])(\d[\d,]*(?:\.\d+)?)(?:([kK]|M|bn|B)(?!\w)|\s(thousand|million|billion)\b)?")
+
+
 def numbers(text):
-    """Numbers of three or more digits, without dates, times and version numbers."""
+    """Numbers of three or more digits, without dates, times and version numbers.
+
+    Returns {as written: (value, half a unit of its last digit)}, so 142k is 142,000 plus or minus 500.
+    """
     text = re.sub(r"(?<![\d.,])\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?![\d])", lambda m: re.sub(r"\s", "", m.group()), text)
     text = re.sub(r"\d{4}-\d{2}(?:-\d{2})?|\d{1,2}:\d{2}(?::\d{2})?|\d+(?:\.\d+){2,}", " ", text)
     found = {}
-    for raw in re.findall(r"(?<![\w.])\d[\d,]*(?:\.\d+)?", text):
-        plain = raw.rstrip(",").replace(",", "")
-        if len(plain.split(".")[0]) >= 3 and not re.fullmatch(r"(?:19|20)\d\d", plain):
-            found[raw.rstrip(",")] = plain
+    for match in NUMBER.finditer(text):
+        plain, unit = match.group(1).rstrip(",").replace(",", ""), match.group(2) or match.group(3)
+        whole, _, decimals = plain.partition(".")
+        if len(whole + decimals if unit else whole) < 3 or not unit and re.fullmatch(r"(?:19|20)\d\d", plain):
+            continue
+        scale = SCALE["k" if unit == "K" else unit] if unit else 1
+        found[match.group().rstrip(",")] = (float(plain) * scale, 0.5 * scale / 10 ** len(decimals))
     return found
 
 
-def known(plain, evidence):
-    decimals = len(plain.partition(".")[2])
-    return any(abs(value - float(plain)) <= 0.5 * 10 ** -decimals + 1e-9 for value in evidence)
+def known(number, evidence):
+    value, margin = number
+    return any(abs(other - value) <= margin + 1e-6 for other in evidence)
 
 
 def review_report(path):
@@ -83,8 +93,8 @@ def review_report(path):
                 "Rename the log to match, or create it from the checks you ran.")
     report = path.read_text(encoding="utf-8", errors="replace")
     log = own.read_text(encoding="utf-8", errors="replace")
-    evidence = {float(plain) for plain in numbers(log).values()}
-    missing = [raw for raw, plain in numbers(report).items() if not known(plain, evidence)]
+    evidence = {value for value, _ in numbers(log).values()}
+    missing = [raw for raw, number in numbers(report).items() if not known(number, evidence)]
     notes = []
     if missing:
         notes.append("These numbers are not in the evidence log: " + ", ".join(missing[:20])

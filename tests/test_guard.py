@@ -44,9 +44,18 @@ class GuardTest(unittest.TestCase):
                 with open(os.path.join(folder, name), "w") as handle:
                     handle.write(sql)
             asks = ["psql -f w.sql", "sqlite3 x.db < w.sql", "cat w.sql | mysql", "psql -f missing.sql",
-                    "sqlite3 x.db '.read w.sql'", "psql --file=w.sql"]
+                    "sqlite3 x.db '.read w.sql'", "psql --file=w.sql", 'psql -c "$(cat w.sql)"', "mysql -e 'source w.sql'",
+                    'Q="$(cat w.sql)"; psql -c "$Q"', "Q=$(cat w.sql); psql -c \"$Q\"", "Invoke-Sqlcmd -InputFile w.sql",
+                    "cd . && psql -f w.sql", "Get-Content w.sql | sqlcmd"]
             self.each(asks, lambda c: label("Bash", {"command": c}, folder), True)
-            self.each(["psql -f r.sql", "cat w.sql"], lambda c: label("Bash", {"command": c}, folder), False)
+            self.each(["psql -f r.sql", "cat w.sql", 'psql -c "$(cat r.sql)"', "mysql -e 'source r.sql'"], lambda c: label("Bash", {"command": c}, folder), False)
+
+    def test_copies_of_a_database(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("a.db", "b.db"):
+                open(os.path.join(folder, name), "w").close()
+            self.assertIsNone(label("Bash", {"command": "cp a.db copy.db"}, folder))
+            self.assertIsNotNone(label("Bash", {"command": "cp a.db b.db"}, folder))
 
     def test_other_tools(self):
         self.assertIsNone(label("Write", {"content": "DELETE FROM t"}))
@@ -63,9 +72,12 @@ class GuardTest(unittest.TestCase):
     def test_large_input_is_fast(self):
         for piece in ["SELECT a FROM t WHERE b = 'x';\n", "UPDATE a ", "SELECT ", "/* ", "INSERT ", "MERGE a b ",
                       "CREATE TEMP ", "LIKE '", "a, ", "COPY t (", "GRANT ALL ",
-                      "SET a = ", "UPDATE a JOIN b ", "UPDATE a b c SET d = ", "INTO a FROM b ", "SELECT a INTO "]:
+                      "SET a = ", "UPDATE a JOIN b ", "UPDATE a b c SET d = ", "INTO a FROM b ", "SELECT a INTO ",
+                      "UPDATE a, b ", "WHERE a = '", "AND ((a", "STARTSWITH((a", ".write", "IN ('a', "]:
             text = piece * (1_000_000 // len(piece))
-            for tool, tool_input in [("mcp__db__query", {"sql": text}), ("Bash", {"command": f'psql -c "{text}"'})]:
+            for tool, tool_input in [("mcp__db__query", {"sql": text}), ("Bash", {"command": f'psql -c "{text}"'}),
+                                     ("Bash", {"command": f"python3 <<'E'\n{text}\nE"}),
+                                     ("Bash", {"command": f'python3 -c "{text[:90_000]}"'})]:
                 with self.subTest(piece=piece, tool=tool):
                     start = time.perf_counter()
                     label(tool, tool_input)

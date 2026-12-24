@@ -105,3 +105,67 @@ PASS_TOOLS = [
     ("mcp__ccd_turn__update_plan", {"advance": True}), ("mcp__Claude_Browser__tabs_create", {}),
     ("mcp__ccd_session__start_session", {"title": "x"}), ("mcp__github__issue_read", {}),
 ]
+
+# ---- Second round: data files, other clients, inline code, indirect SQL and PowerShell
+
+ASK_SHELL += [
+    "rm warehouse.db", "rm -f data/x.duckdb", "rm -rf lake", "rm lake/part-*", "mv warehouse.db old.db",
+    "cp backup.db warehouse.db", "cp new.parquet lake/", "cat a > warehouse.db", "truncate -s 0 x.db", "dd if=a of=x.db",
+    "hdfs dfs -rm -r /lake/t", "hadoop fs -put a.csv /lake", "find lake -name '*.parquet' -delete",
+    "find lake -name '*.parquet' -exec rm {} \\;", "find lake -type f | xargs rm", "sudo rm x.db",
+    "for f in lake/*.parquet; do rm \"$f\"; done", "rm /tmp/../data/x.db",
+    "impala-shell -q 'DROP TABLE t'", "mongosh --eval 'db.t.deleteMany({})'", "mongosh <<'E'\ndb.t.drop()\nE",
+    "mongorestore dump", "cqlsh -e 'TRUNCATE ks.t'", "redis-cli FLUSHALL", "redis-cli -h h -n 1 del k",
+    "echo flushdb | redis-cli", "gcloud spanner databases execute-sql d --instance=i --sql='DELETE FROM t WHERE true'",
+    "python3 -c \"df.to_sql('t', con, if_exists='replace')\"",
+    "python3 <<'E'\ndf.write.mode('overwrite').saveAsTable('t')\nE", "python3 - <<'E'\nimport os\nos.remove('x.db')\nE",
+    "python3 -c \"import shutil; shutil.rmtree('lake')\"", "python3 -c \"import os; os.system('dbt run')\"",
+    "python3 -c \"import subprocess; subprocess.run(['dbt', 'run'])\"",
+    "python3 -c \"requests.post('https://h/api/dagRuns')\"", "python3 -c \"s3.delete_object(Bucket='b', Key='k')\"",
+    "node -e \"fs.unlinkSync('x.db')\"", "python3 -c \"c.t.delete_many({})\"",
+    "psql -c 'UPDATE t, s SET t.a = s.a'",
+    "Q='DELETE FROM t'; psql -c \"$Q\"", "for m in a b; do dbt run -s $m; done", "if true; then dbt run; fi",
+    "{ dbt run; }", "! dbt run",
+    "Q=$(cat <<'E'\nDELETE FROM t\nE\n); psql -c \"$Q\"",
+    "Invoke-RestMethod -Method Post -Uri https://h/api/x", "$r = irm https://h/x -Method:Delete",
+    "Remove-Item C:\\data\\x.db", "ls *.parquet | ForEach-Object { Remove-Item $_ }",
+]
+PASS_SHELL += [
+    "rm notes.txt", "rm /tmp/copy.db", "rm -rf /tmp/x", "cp warehouse.db /tmp/copy.db", "cp a.md b.md", "mv a.md b.md",
+    "sqlite3 x.db 'SELECT 1' > out.csv", "sqlite3 x.db .dump 2>/dev/null | head", "find lake -name '*.parquet'",
+    "find . -name '*.sql' -exec grep -l 'INSERT INTO fct' {} +", "hdfs dfs -ls /lake", "hdfs dfs -cat /lake/x | head",
+    "mongosh --eval 'db.t.find().count()'", "redis-cli GET k", "redis-cli SMEMBERS set:users",
+    "gcloud spanner databases execute-sql d --instance=i --sql='SELECT 1'", "gcloud logging read 'DROP TABLE'",
+    "impala-shell -q 'SELECT 1'", "python3 -c \"print(pd.read_sql('SELECT 1', con))\"",
+    "python3 -c \"import subprocess; subprocess.run(['git', 'log'])\"", "grep -rn 'to_sql(' etl", "grep -rn 'os.remove(' .",
+    "python3 -c \"requests.post('https://h/api/search', json={})\"", "Invoke-RestMethod https://h/api/x",
+    "Invoke-RestMethod -Method Get -Uri https://h", "for t in a b; do sqlite3 x.db \"SELECT * FROM $t\"; done",
+    "Q='SELECT 1'; psql -c \"$Q\"", "Q='DELETE FROM t'; echo \"$Q\" >> rca-x-evidence.md", "docker rm web", "ls > files.txt",
+]
+ASK_SQL += [
+    "UPDATE t, s SET t.a = s.a WHERE t.i = s.i", "UPDATE t AS x, s y SET x.a = 1",
+    "SET @q = 'DELETE FROM t'", "EXEC sp_executesql @stmt = N'DROP TABLE t'",
+    "SELECT * FROM h WHERE a = 'x'; TRUNCATE TABLE t",
+]
+PASS_SQL += [
+    "SELECT * FROM h WHERE query_text = 'TRUNCATE TABLE fct_orders'",
+    "SELECT * FROM h WHERE STARTSWITH(query_text, 'CREATE TABLE fct')",
+    "SELECT * FROM h WHERE a = 1 AND command = 'INSERT INTO fct_orders'",
+    "SELECT * FROM h WHERE UPPER(query_text) = 'DROP TABLE T;'",
+    "SELECT * FROM h WHERE STARTS_WITH(UPPER(query), 'MERGE INTO FCT')",
+    "SELECT * FROM h WHERE q IN ('DROP TABLE a', 'DELETE FROM b')", "SELECT * FROM h WHERE q <> 'DELETE FROM b'",
+    "SELECT CASE WHEN q = 'DELETE FROM b' THEN 1 END FROM h",
+]
+ASK_TOOLS += [
+    ("mcp__sqlite__read", {"query": "DELETE FROM t"}), ("mcp__db__fetch_data", {"query": "DROP TABLE t"}),
+    ("mcp__postgres__search", {"query": "DROP TABLE t"}), ("mcp__x__get_rows", {"query": "DELETE FROM t"}),
+    ("mcp__x__get_or_create_table", {"name": "t"}), ("mcp__x__find_and_replace", {}), ("mcp__x__getOrCreateTable", {}),
+    ("mcp__github__resolve_thread", {}), ("mcp__teams__post_card", {}), ("mcp__airbyte__sync_connection", {}),
+    ("mcp__tableau__refresh_extract", {}),
+]
+PASS_TOOLS += [
+    ("mcp__looker__run_look", {"look_id": 1}), ("mcp__metabase__execute_card", {"card_id": 1}),
+    ("mcp__looker__run_dashboard", {"id": 1}), ("mcp__context7__resolve-library-id", {"libraryName": "x"}),
+    ("mcp__github__get_file_contents", {"path": "etl/insert into.sql"}),
+    ("mcp__confluence__search", {"query": "UPDATE t SET a = 1"}),
+]

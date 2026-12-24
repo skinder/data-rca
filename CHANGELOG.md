@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.3
+
+### Added
+
+- The guard now also asks before data files are removed, moved or overwritten, and before writes in inline Python, JavaScript and Spark code
+- It recognizes more clients (Impala, Cassandra, MongoDB, Redis, Spanner, HDFS), PowerShell requests, jobs inside shell loops, and SQL that comes from a file or a variable
+- The check that Claude Code really runs the hooks is now part of the tests on every push
+
+### Fixed
+
+- MCP tools with names such as `read` or `get_or_create_table` no longer bypass the guard
+- The guard no longer asks when a query compares text with a SQL statement, or when a saved chart or dashboard is opened
+- Rounded numbers such as 142k in a report match the exact number in the evidence log
+
 ## 0.4.2
 
 ### Fixed

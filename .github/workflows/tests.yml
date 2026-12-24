@@ -23,3 +23,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m unittest discover tests
+
+  hooks:
+    # Runs the real Claude Code against a scripted stand-in for the model. Needs no account.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude --version
+      - run: python evals/hook_check.py

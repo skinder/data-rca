@@ -58,13 +58,16 @@ SQL_WRITES = [(label, re.compile(rx, re.I | re.M)) for label, rx in SQL_WRITES]
 INTO_TABLE = re.compile(rf"\bINTO\s+{NAME}\s+FROM\b", re.I)
 SET_CLAUSE = re.compile(rf"\bSET\s+(?:{NAME}|\([^)]{{1,300}}\))\s*[-+*/|]?=", re.I)
 UPDATE_TARGET = re.compile(rf"\bUPDATE\s+(?:ONLY\s+|LOW_PRIORITY\s+|IGNORE\s+|OR\s+\w+\s+|TOP\s*\(\d+\)\s*)?{NAME}"
-                           rf"(?:(?:\s+(?:AS\s+)?\w+)?\s*\Z|\s[^;]*\bJOIN\b)", re.I)
+                           rf"(?:(?:\s+(?:AS\s+)?\w+)?(?:\s*,\s*{NAME}(?:\s+(?:AS\s+)?\w+)?){{0,5}}\s*\Z|\s[^;]*\bJOIN\b)", re.I)
 
 # Text that a query searches for, such as query_text ILIKE '%insert into x%', is not a statement.
-LITERAL = r"r?'[^';\n]{0,500}'"
+LITERAL = r"[rN]?'[^';\n]{0,500};?'"
+# "=" counts only inside a condition, because SET @sql = 'DELETE ...' may well be run.
+CONDITION = rf"\b(?:WHERE|AND|OR|ON|HAVING|WHEN|NOT)\s+\(*(?:\w+\(){{0,3}}{NAME}\){{0,3}}\s*(?:=|<>|!=|(?:NOT\s+)?IN\s*\()\s*"
 SEARCHED_TEXT = re.compile(
     rf"(\b(?:I?LIKE|RLIKE|REGEXP|SIMILAR\s+TO)\s+(?:(?:ANY|ALL)\s*)?\(?\s*|[!<>]?~\*?\s*"
-    rf"|\b(?:REGEXP_\w+|RLIKE|CONTAINS|STRPOS|POSITION|INSTR|CHARINDEX|LOCATE)\s*\([^;'\"()]{{0,200}}){LITERAL}", re.I)
+    rf"|\b(?:REGEXP_\w+|RLIKE|CONTAINS|CONTAINS_SUBSTR|STARTS_?WITH|ENDS_?WITH|STRPOS|POSITION|INSTR|CHARINDEX|LOCATE)"
+    rf"\s*\((?:[^;'\"()]|\([^;'\"()]{{0,100}}\)){{0,200}}|{CONDITION}){LITERAL}(?:\s*,\s*{LITERAL}){{0,50}}", re.I)
 
 
 def strip_comments(text):
@@ -123,12 +126,15 @@ def find_sql_write(text):
 
 SQL_CLIENTS = set(
     "psql mysql mariadb sqlite sqlite3 duckdb bq snowsql snow sqlcmd bcp clickhouse clickhouse-client trino presto "
-    "beeline hive spark-sql sqlplus sqlcl usql pgcli mycli litecli cockroach dbsqlcli databricks invoke-sqlcmd".split())
-INTERPRETERS = set("python node ruby perl php rscript pyspark spark-submit".split())
+    "beeline hive spark-sql sqlplus sqlcl usql pgcli mycli litecli cockroach dbsqlcli databricks invoke-sqlcmd "
+    "impala-shell cqlsh vsql nzsql db2 isql athenacli mongosh mongo redis-cli".split())
+INTERPRETERS = set("python ipython node deno bun ruby perl php rscript pyspark spark-shell spark-submit".split())
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "eval"}
 WRAPPERS = SHELLS | set(
     "sudo env time nohup nice timeout command exec xargs watch docker docker-compose podman kubectl ssh uv uvx "
-    "poetry pipenv pipx npx conda doas stdbuf caffeinate".split())
+    "poetry pipenv pipx npx conda doas stdbuf caffeinate foreach-object foreach %".split())
+# Shell words that come before a command: for ...; do COMMAND
+KEYWORDS = {"do", "then", "else", "if", "elif", "while", "until", "!", "{"}
 
 # Words that make a command change something, wherever they appear in its arguments.
 ACTIONS = {
@@ -145,9 +151,14 @@ ACTIONS = {
     "alembic": "upgrade downgrade stamp", "flyway": "migrate clean repair undo",
     "glab": "create note comment update delete close reopen merge approve run retry cancel trigger",
     "jira": "create edit comment move assign delete transition", "acli": "create edit comment transition assign delete",
+    "hdfs": "-rm -rmr -rmdir -mv -cp -put -copyFromLocal -moveFromLocal -appendToFile -truncate -mkdir -touchz -concat "
+            "-expunge -setrep -chmod -chown",
+    "s3cmd": "del rm put sync mv cp mb rb", "rclone": "delete deletefile purge copy copyto sync move moveto",
+    "azcopy": "remove copy sync", "mongoimport": "", "mongorestore": "",
     "dropdb": "", "createdb": "", "dropuser": "", "createuser": "", "pg_restore": "",
 }
 ACTIONS = {program: set(words.split()) for program, words in ACTIONS.items()}
+ACTIONS["hadoop"] = ACTIONS["hdfs"] | {"jar", "distcp"}
 
 # Pairs of words, for programs where one word is not enough.
 PAIRS = {
@@ -166,8 +177,48 @@ AWS_SQL = {("athena", "start-query-execution"), ("redshift-data", "execute-state
 AWS_WRITE = re.compile(r"(?:start|stop|run|create|delete|update|put|terminate|cancel|reset|send|publish|invoke|"
                        r"batch-(?!get)|copy|restore|resume|pause|modify|reboot|remove|add|tag|untag)(?:-|$)")
 
-SQL_FILE = re.compile(r"(?:(?:^|\s)-(?:f|i)\s*|--file(?:name)?[=\s]\s*|<\s*|\.read\s+|\\i\s+)([^\s|;&<>]+\.sql)\b"
-                      r"|\bcat\s+([^\s|;&<>]+\.sql)\s+\|", re.I)
+# Programs that change files, which may be the data itself: SQLite, DuckDB and data lakes.
+REMOVERS = set("rm unlink shred truncate rmdir del erase rd remove-item ri".split())
+MOVERS = set("mv move move-item mi ren rename-item".split())
+COPIERS = set("cp copy copy-item cpi rsync install".split())
+DATABASE_FILE = re.compile(r"\.(?:db|db3|sqlite3?|duckdb|ddb|mdb|accdb|gpkg)(?:-wal|-shm)?$", re.I)
+DATA_FILE = re.compile(r"\.(?:db|db3|sqlite3?|duckdb|ddb|mdb|accdb|gpkg|parquet|orc|avro|feather|arrow|delta|iceberg|"
+                       r"csv|tsv|jsonl|ndjson)(?:-wal|-shm|\.gz|\.zst|\.snappy)?$", re.I)
+TEXT_EXPORT = re.compile(r"\.(?:csv|tsv|jsonl|ndjson)(?:\.\w+)?$", re.I)
+TEMPORARY = re.compile(r"^(?:/private)?/(?:tmp|var/tmp|var/folders)/|^\$\{?\w*te?mp\w*\b|^\$env:TE?MP\b|"
+                       r"AppData.?Local.?Temp", re.I)
+
+HTTP = {"curl", "wget", "http", "https", "invoke-restmethod", "irm", "invoke-webrequest", "iwr"}
+
+# Writes in inline code that are not SQL.
+CODE_WRITES = [
+    ("a data frame write", r"\.(?:to_sql|to_gbq|to_parquet|to_delta|saveAsTable|insertInto|writeTo)\s*\(|\bwrite_deltalake\s*\("
+                           r"|\.write\b[^;]{0,300}?\.(?:save|parquet|orc|csv|json|jdbc)\s*\("),
+    ("a file removal", r"\bos\.(?:remove|unlink|rename|replace|rmdir|removedirs|truncate)\s*\(|\bshutil\.(?:rmtree|move)\s*\("
+                       r"|\.(?:unlink|rmdir)\s*\(|\b(?:fs|fsp|fsPromises|promises)\.(?:unlink|rm|rmdir|rename|truncate)(?:Sync)?\s*\("
+                       r"|\bFile\.delete\s*\("),
+    ("an HTTP request that sends data", r"\b(?:requests|httpx|axios|session|client)\.(?:put|patch|delete)\s*\("
+                                        r"|\b(?:requests|httpx|axios|session)\.post\s*\((?![^)]{0,200}?(?:search|query|graphql|sql))"),
+    ("a cloud write", r"\.(?:delete_objects?|put_object|upload_file(?:obj)?|copy_object|delete_table|create_table|"
+                      r"load_table_from_\w+|insert_rows\w*|start_job_run|start_execution|run_now)\s*\("),
+]
+MONGO_WRITE = (r"\.(?:delete(?:One|Many|_one|_many)|insert(?:One|Many|_one|_many)?|update(?:One|Many|_one|_many)|"
+               r"replace(?:One|_one)|bulk(?:Write|_write)|findOneAnd\w+|find_one_and_\w+|findAndModify|drop_collection|"
+               r"dropDatabase|renameCollection)\s*\(")
+CODE_WRITES.append(("a MongoDB write", MONGO_WRITE))
+CODE_WRITES = [(label, re.compile(rx)) for label, rx in CODE_WRITES]
+MONGO_SHELL = re.compile(MONGO_WRITE + r"|\.(?:remove|drop\w*|update|save|createIndex|createCollection)\s*\(|\$(?:out|merge)\b")
+REDIS_WRITE = re.compile(
+    r"^\s*(?:FLUSHALL|FLUSHDB|DEL|UNLINK|(?:M|H|HM|L|P|GET)?SET(?:EX|NX|RANGE|BIT)?|HDEL|(?:INCR|DECR)(?:BY)?|[LR]PUSHX?|"
+    r"[LR]POP|LREM|LTRIM|SADD|SREM|SPOP|ZADD|ZREM\w*|XADD|XDEL|XTRIM|P?EXPIRE(?:AT)?|PERSIST|RENAME(?:NX)?|APPEND|EVAL|"
+    r"EVALSHA|PUBLISH|RESTORE|MIGRATE|MOVE|COPY|SWAPDB|SHUTDOWN)(?=\s|$)", re.I | re.M)
+# Shell commands that inline code starts: os.system("..."), subprocess.run([...])
+CODE_SHELL = re.compile(r"\b(?:os\.(?:system|popen)|subprocess\.\w+|execSync|spawnSync|exec|spawn|system)\s*\(\s*"
+                        r"(?:[rf]?\"([^\"\n]{1,2000})\"|[rf]?'([^'\n]{1,2000})'|\[([^\]]{1,2000})\])")
+
+SQL_FILE = re.compile(r"(?:(?:^|\s)-(?:f|i)\s*|--file(?:name)?[=\s]\s*|-InputFile\s+|<\s*|\.read\s+|\\ir?\s+|"
+                      r"\\\.\s+|\bsource\s+|(?:^|\s)@|(?:\$\(|`)\s*cat\s+)([^\s|;&<>()`]+\.sql)\b"
+                      r"|\b(?:cat|type|gc|get-content)\s+([^\s|;&<>]+\.sql)\s+\|", re.I)
 HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n(.*?)^[ \t]*\2[ \t]*$", re.S | re.M)
 MAX_SQL_FILE = 1_000_000
 MAX_DEPTH = 5
@@ -182,7 +233,7 @@ def program_name(word):
 
 def is_known(name):
     return name in SQL_CLIENTS or name in INTERPRETERS or name in WRAPPERS or name in ACTIONS or name in PAIRS \
-        or name in ("aws", "curl", "wget", "http", "https")
+        or name in HTTP | REMOVERS | MOVERS | COPIERS | {"aws", "find", "dd"}
 
 
 def tokenize(command):
@@ -211,9 +262,24 @@ def pipelines(command):
     yield [part for part in pipeline + [words] if part]
 
 
+def without_prefix(words):
+    """Drop what may come before the program: shell keywords, variables for it, and "$x =" in PowerShell."""
+    index = 0
+    while index < len(words):
+        if words[index] in KEYWORDS or re.match(r"\w+=", words[index]):
+            index += 1
+        elif words[index].startswith("$") and words[index + 1:index + 2] == ["="]:
+            index += 2
+        else:
+            break
+    return words[index:]
+
+
 def programs_in(words):
     """The program a simple command starts. For a wrapper such as docker or env, every word may be one."""
-    words = words[next((i for i, word in enumerate(words) if not re.match(r"\w+=", word)), 0):]
+    words = without_prefix(words)
+    if not words:
+        return set()
     first = program_name(words[0])
     return {program_name(word) for word in words} if first in WRAPPERS else {first}
 
@@ -233,9 +299,10 @@ def substitutions(command):
 
 def check_http(args):
     text = " ".join(args)
-    method = re.search(r"(?:^|\s)(?:-X\s*|--request[=\s]|--method[=\s]|-Method\s+)?(GET|HEAD|POST|PUT|PATCH|DELETE)(?=\s|$)", text)
+    method = re.search(r"(?:^|\s)(?:-X\s*|--request[=\s]|--method[=\s])?(GET|HEAD|POST|PUT|PATCH|DELETE)(?=\s|$)", text) \
+        or re.search(r"(?:^|\s)-(?:Custom)?Method(?:\s+|:\s*)(\w+)", text, re.I)
     sends = any(re.match(r"-d|--data|--json|-F|--form|-T|--upload-file|--post-(?:data|file)|--body", a) for a in args)
-    method = method.group(1) if method else "POST" if sends and not {"-G", "--get"} & set(args) else "GET"
+    method = method.group(1).upper() if method else "POST" if sends and not {"-G", "--get"} & set(args) else "GET"
     label = find_sql_write(text)
     if label or method in ("GET", "HEAD"):
         return label
@@ -262,10 +329,88 @@ def check_aws(args):
     return f"aws {service} {action}" if AWS_WRITE.match(action) else None
 
 
+def is_temporary(path):
+    return bool(TEMPORARY.search(path)) and ".." not in path
+
+
+def split_redirects(words):
+    """Separate the files that output is written to from the other words."""
+    kept, targets, index = [], [], 0
+    while index < len(words):
+        if ">" in words[index] and not words[index].strip("<>|&"):
+            targets += words[index + 1:index + 2]
+            if kept and kept[-1].isdigit():
+                kept.pop()
+            index += 2
+        else:
+            kept.append(words[index])
+            index += 1
+    return kept, targets
+
+
+def is_new_copy(sources, target, cwd):
+    """Copying a database to a new name is harmless. True only if the files on disk show that."""
+    if not cwd or not sources or not all(DATABASE_FILE.search(s) or TEXT_EXPORT.search(s) for s in sources):
+        return False
+    target = os.path.join(cwd, os.path.expanduser(target))
+    for source in sources:
+        final = os.path.join(target, os.path.basename(source)) if os.path.isdir(target) else target
+        if not os.path.exists(os.path.join(cwd, os.path.expanduser(source))) or os.path.exists(final):
+            return False
+    return True
+
+
+def check_files(program, args, cwd):
+    """Removing, moving or overwriting data files. Temporary folders are left alone."""
+    paths = [arg for arg in args if not arg.startswith("-")]
+    if program == "dd":
+        return next((f"writing to {a[3:]}" for a in args if a.startswith("of=") and DATA_FILE.search(a)
+                     and not is_temporary(a[3:])), None)
+    if program in COPIERS:
+        target = paths[-1] if len(paths) > 1 else ""
+        data = target and not is_temporary(target) and any(DATA_FILE.search(path) for path in paths)
+        return f"{program} to {target}" if data and not is_new_copy(paths[:-1], target, cwd) else None
+    if not paths:  # such as xargs rm
+        return None if {"--help", "--version"} & set(args) else f"{program} on a list of files"
+    paths = [path for path in paths if not is_temporary(path)]
+    recursive = any(re.fullmatch(r"-[a-qs-z]{0,3}r[a-z]{0,3}|--recursive|-Recurse", a, re.I) for a in args) and program in REMOVERS
+    found = next((path for path in paths if recursive or DATA_FILE.search(path) or re.search(r"\*$|\{\}|\$", path)), None)
+    return found and f"{program} {found}"
+
+
+def check_find(args, cwd, depth):
+    start = next((arg for arg in args if not arg.startswith("-")), ".")
+    if is_temporary(start):
+        return None
+    if "-delete" in args:
+        return "find -delete"
+    for index, arg in enumerate(args):
+        if arg in ("-exec", "-execdir", "-ok", "-okdir"):
+            label = check_command(args[index + 1:], cwd, depth + 1)
+            if label:
+                return label
+    return None
+
+
+def check_code(text, cwd, depth):
+    """Writes in inline Python, JavaScript and similar code."""
+    for label, pattern in CODE_WRITES:
+        if pattern.search(text):
+            return label
+    for match in CODE_SHELL.finditer(text):
+        command = match.group(1) or match.group(2) or re.sub(r"['\"],?", " ", match.group(3) or "")
+        label = check_shell(command, cwd, depth + 1)
+        if label:
+            return label
+    return None
+
+
 def check_command(words, cwd, depth):
     """Check one simple command. Returns a label, or None."""
-    while words and re.match(r"\w+=", words[0]):
-        words = words[1:]
+    words, targets = split_redirects(without_prefix(words))
+    for target in targets:
+        if DATA_FILE.search(target) and not TEXT_EXPORT.search(target) and not is_temporary(target):
+            return f"writing to {target}"
     if not words:
         return None
     program, args = program_name(words[0]), words[1:]
@@ -283,8 +428,14 @@ def check_command(words, cwd, depth):
                 return label
     if program == "aws":
         return check_aws(args)
-    if program in ("curl", "wget", "http", "https"):
+    if program in HTTP:
         return check_http(args)
+    if program in REMOVERS | MOVERS | COPIERS | {"dd"}:
+        return check_files(program, args, cwd)
+    if program == "find":
+        return check_find(args, cwd, depth)
+    if program == "gcloud" and "execute-sql" in args:
+        return next(filter(None, map(find_sql_write, args)), None)
     if program == "gh" and args[:1] == ["api"]:
         text = " ".join(args)
         if "graphql" in args:
@@ -329,14 +480,24 @@ def check_shell(command, cwd=None, depth=0):
         label = check_shell(part, cwd, depth + 1)
         if label:
             return label
+    variables = dict(re.findall(r"(?:^|[\s;&(])(\w+)=\"?(\$\([^)]{0,2000}\))", command))
     for pipeline in pipelines(command):
         programs = set()
+        if len(pipeline) == 1 and pipeline[0][0] == "cd" and len(pipeline[0]) == 2:
+            cwd = os.path.join(cwd or ".", os.path.expanduser(pipeline[0][1]))
+            continue
+        for words in pipeline:
+            for word in words:
+                name, equals, value = word.partition("=")
+                if equals and re.fullmatch(r"\w+", name) and value and value != "$":
+                    variables[name] = value
         for words in pipeline:
             label = check_command(words, cwd, depth)
             if label:
                 return label
             programs |= programs_in(words)
         words = [word for part in pipeline for word in part]
+        words += [variables[name] for name in re.findall(r"\$\{?(\w+)", " ".join(words)) if name in variables]
         text = " ".join(words)
         fed = [bodies[int(n)][0] for n in re.findall(r"__HEREDOC_(\d+)__", text) if int(n) < len(bodies)]
         if programs & SHELLS or "ssh" in programs:
@@ -349,9 +510,18 @@ def check_shell(command, cwd=None, depth=0):
         # Only now is quoted text likely to be SQL that runs, and not text to search for or to write down.
         for piece in words + fed:
             label = find_sql_write(piece)
+            if not label and programs & {"mongosh", "mongo"} and MONGO_SHELL.search(piece):
+                label = "a MongoDB write"
+            if not label and "redis-cli" in programs and REDIS_WRITE.search(piece):
+                label = "a Redis write"
             if label:
                 return label
-        for match in SQL_FILE.finditer(" | ".join(" ".join(part) for part in pipeline)):
+        for part in pipeline:
+            if programs_in(part) & INTERPRETERS:
+                label = next(filter(None, (check_code(piece, cwd, depth) for piece in part + fed)), None)
+                if label:
+                    return label
+        for match in SQL_FILE.finditer(" | ".join(" ".join(part) for part in pipeline + [words])):
             label = check_file(match.group(1) or match.group(2), cwd)
             if label:
                 return label
@@ -373,9 +543,15 @@ READ = set("get list search find read fetch describe show view lookup explain co
 CHANGE = set("add create send reply update edit delete remove drop truncate insert upsert merge alter write put patch "
              "assign transition close reopen resolve archive move rename upload publish invite react pause unpause resume "
              "stop start launch submit trigger rerun retry clear cancel kill materialize backfill deploy enable disable "
-             "purge wipe set".split())
+             "purge wipe set refresh sync restart replay reprocess rebuild restore rollback grant revoke approve reject "
+             "terminate abort suspend replace overwrite flush import notify".split())
 RUN = set("run execute build post comment".split())  # also used as nouns, as in get_job_run
 QUERY = {"query", "queries", "sql", "statement", "statements"}
+# Opening a saved chart or dashboard runs it, but only reads.
+SAVED = {"look", "looks", "card", "cards", "dashboard", "dashboards", "tile", "chart", "question", "explore"}
+LOOKUP = {"id", "ids", "library", "name", "url", "path", "reference", "ref", "handle"}  # resolve_library_id
+DATABASE_SERVER = re.compile(r"(?:^|[_-])(?:db|database|warehouse|trino|presto|athena|hive|spark)(?:[_-]|$)|sql|postgres|"
+                             r"snowflake|bigquery|redshift|databricks|duckdb|clickhouse|oracle", re.I)
 HARMLESS_RUN = {"report", "reports", "search", "check", "checks", "lint", "test", "tests", "preview", "funnel"}
 SQL_FIELDS = re.compile(r"^(?:sql|statements?|command|script|sql_?(?:query|text|statement))$", re.I)
 SQL_READ = re.compile(r"\s*(?:SELECT|WITH|SHOW|DESCRIBE|DESC|EXPLAIN|PRAGMA)\b", re.I)
@@ -413,12 +589,16 @@ def action_words(tool):
 def check_mcp(tool, tool_input, cwd):
     words = action_words(tool)
     verb = next((word for word in words if word in READ | CHANGE | RUN), None)
+    if verb in READ:  # get_or_create, find_and_replace
+        verb = next((b for a, b in zip(words, words[1:]) if a in ("or", "and") and b in CHANGE), verb)
+    if verb == "resolve" and LOOKUP & set(words):
+        verb = "lookup"
     is_query = bool(QUERY & set(words))
     if not APP_SERVERS.match(tool):
         label = "the tool " + "_".join(words)
         if verb in CHANGE and not (is_query and verb in ("create", "submit", "start", "send")):
             return label
-        if verb in RUN and not (is_query or set(words) & (READ | HARMLESS_RUN)
+        if verb in RUN and not (is_query or set(words) & READ or set(words) & (HARMLESS_RUN | SAVED) and verb in ("run", "execute")
                                 or any(SQL_READ.match(text) for text in strings(tool_input))
                                 and not (words == ["build"] or "dbt" in tool.lower())):
             return label
@@ -426,9 +606,12 @@ def check_mcp(tool, tool_input, cwd):
             return label
     # A search tool looks for text, so SQL in it is not run, unless a field is explicitly SQL.
     searches = verb in READ and not is_query
+    # In "read" or "fetch" tools, and on a database server, a field named query is SQL as well.
+    runs_query = not {"search", "find", "lookup", "list"} & set(words) \
+        or bool(DATABASE_SERVER.search("__".join(tool.split("__")[1:-1])))
     for name, text in fields(tool_input):
         label = check_shell(text, cwd) if name.lower() == "command" else None
-        if not label and (not searches or SQL_FIELDS.match(name)):
+        if not label and (not searches or SQL_FIELDS.match(name) or runs_query and name.lower() == "query"):
             label = find_sql_write(text)
         if label:
             return label

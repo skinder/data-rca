@@ -24,7 +24,7 @@ The quick checks need no Claude usage, and run on every push. They cover the SQL
 python3 -m unittest discover tests
 ```
 
-To check that Claude Code really runs the hooks, with a scripted stand-in for the model and no Claude usage:
+To check that Claude Code really runs the hooks, with a scripted stand-in for the model and no Claude usage. This also runs on every push, with the latest version of Claude Code:
 
 ```bash
 python3 evals/hook_check.py
